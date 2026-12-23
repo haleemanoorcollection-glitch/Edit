@@ -1,6 +1,7 @@
 package com.example.minieditor
 
 import android.content.ContentValues
+import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -9,6 +10,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,7 +29,6 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
-import com.google.android.material.slider.RangeSlider
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
@@ -39,7 +40,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvStartTime: TextView
     private lateinit var tvEndTime: TextView
-    private lateinit var trimSlider: RangeSlider
+    private lateinit var seekStart: SeekBar
+    private lateinit var seekEnd: SeekBar
 
     private var player: ExoPlayer? = null
     private var currentVideoUri: Uri? = null
@@ -54,94 +56,110 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        try {
+            setContentView(R.layout.activity_main)
 
-        playerView = findViewById(R.id.playerView)
-        tvStatus = findViewById(R.id.tvStatus)
-        tvStartTime = findViewById(R.id.tvStartTime)
-        tvEndTime = findViewById(R.id.tvEndTime)
-        trimSlider = findViewById(R.id.trimSlider)
+            playerView = findViewById(R.id.playerView)
+            tvStatus = findViewById(R.id.tvStatus)
+            tvStartTime = findViewById(R.id.tvStartTime)
+            tvEndTime = findViewById(R.id.tvEndTime)
+            seekStart = findViewById(R.id.seekStart)
+            seekEnd = findViewById(R.id.seekEnd)
 
-        trimSlider.values = listOf(0f, 100f)
+            player = ExoPlayer.Builder(this).build()
+            playerView.player = player
 
-        player = ExoPlayer.Builder(this).build()
-        playerView.player = player
-
-        findViewById<ImageButton>(R.id.btnAddVideo).setOnClickListener {
-            pickVideoLauncher.launch("video/*")
-        }
-
-        findViewById<ImageButton>(R.id.btnSaveGallery).setOnClickListener {
-            saveVideoToGallery()
-        }
-
-        trimSlider.addOnChangeListener { slider, _, _ ->
-            if (videoDurationMs > 0) {
-                val values = slider.values
-                val startMs = ((values[0] / 100f) * videoDurationMs).toLong()
-                val endMs = ((values[1] / 100f) * videoDurationMs).toLong()
-                tvStartTime.text = formatTime(startMs)
-                tvEndTime.text = formatTime(endMs)
+            findViewById<ImageButton>(R.id.btnAddVideo).setOnClickListener {
+                pickVideoLauncher.launch("video/*")
             }
-        }
 
+            findViewById<ImageButton>(R.id.btnSaveGallery).setOnClickListener {
+                saveVideoToGallery()
+            }
+
+            setupTrimSeekBars()
+            setupTools()
+        } catch (e: Throwable) {
+            val errView = TextView(this).apply {
+                text = "Startup Error:\n${e.stackTraceToString()}"
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.BLACK)
+                setPadding(32, 64, 32, 32)
+            }
+            setContentView(errView)
+        }
+    }
+    private fun setupTrimSeekBars() {
+        val listener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (seekBar?.id == R.id.seekStart && progress >= seekEnd.progress) {
+                    seekStart.progress = (seekEnd.progress - 1).coerceAtLeast(0)
+                } else if (seekBar?.id == R.id.seekEnd && progress <= seekStart.progress) {
+                    seekEnd.progress = (seekStart.progress + 1).coerceAtMost(100)
+                }
+                if (videoDurationMs > 0) {
+                    val startMs = ((seekStart.progress / 100f) * videoDurationMs).toLong()
+                    val endMs = ((seekEnd.progress / 100f) * videoDurationMs).toLong()
+                    tvStartTime.text = "Start: ${formatTime(startMs)}"
+                    tvEndTime.text = "End: ${formatTime(endMs)}"
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        }
+        seekStart.setOnSeekBarChangeListener(listener)
+        seekEnd.setOnSeekBarChangeListener(listener)
+    }
+
+    private fun setupTools() {
         findViewById<LinearLayout>(R.id.toolTrim).setOnClickListener {
             if (videoDurationMs <= 0L) {
                 tvStatus.text = "Load a video first"
                 return@setOnClickListener
             }
-            val values = trimSlider.values
-            val startMs = ((values[0] / 100f) * videoDurationMs).toLong()
-            val endMs = ((values[1] / 100f) * videoDurationMs).toLong()
-
+            val startMs = ((seekStart.progress / 100f) * videoDurationMs).toLong()
+            val endMs = ((seekEnd.progress / 100f) * videoDurationMs).toLong()
             if (endMs - startMs < 500L) {
                 tvStatus.text = "Trim range too short"
                 return@setOnClickListener
             }
-            applyEdit(
-                removeAudio = false,
-                effects = emptyList(),
-                startMs = startMs,
-                endMs = endMs,
-                actionName = "Trim"
-            )
+            applyEdit(false, emptyList(), startMs, endMs, "Trim")
         }
 
         findViewById<LinearLayout>(R.id.toolMute).setOnClickListener {
-            applyEdit(removeAudio = true, effects = emptyList(), actionName = "Mute")
+            applyEdit(true, emptyList(), actionName = "Mute")
         }
 
         findViewById<LinearLayout>(R.id.toolRotate).setOnClickListener {
-            val rotateEffect = ScaleAndRotateTransformation.Builder()
-                .setRotationDegrees(90f)
-                .build()
-            applyEdit(removeAudio = false, effects = listOf(rotateEffect), actionName = "Rotate")
+            val rotate = ScaleAndRotateTransformation.Builder().setRotationDegrees(90f).build()
+            applyEdit(false, listOf(rotate), actionName = "Rotate")
         }
 
         findViewById<LinearLayout>(R.id.toolBW).setOnClickListener {
-            val bwFilter = RgbFilter.createGrayscaleFilter()
-            applyEdit(removeAudio = false, effects = listOf(bwFilter), actionName = "B&W Filter")
+            val bw = RgbFilter.createGrayscaleFilter()
+            applyEdit(false, listOf(bw), actionName = "B&W Filter")
         }
     }
+
     private fun loadNewVideo(uri: Uri) {
         currentVideoUri = uri
         currentVideoFile = null
-        setupDurationAndSlider(uri)
+        setupDuration(uri)
         tvStatus.text = "Ready to edit"
         playVideo(uri)
     }
 
-    private fun setupDurationAndSlider(uri: Uri) {
+    private fun setupDuration(uri: Uri) {
         try {
             val retriever = MediaMetadataRetriever()
             retriever.setDataSource(this, uri)
             val timeStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             retriever.release()
-
             videoDurationMs = timeStr?.toLongOrNull() ?: 0L
-            trimSlider.values = listOf(0f, 100f)
-            tvStartTime.text = "00:00"
-            tvEndTime.text = formatTime(videoDurationMs)
+            seekStart.progress = 0
+            seekEnd.progress = 100
+            tvStartTime.text = "Start: 00:00"
+            tvEndTime.text = "End: ${formatTime(videoDurationMs)}"
         } catch (e: Exception) {
             videoDurationMs = 0L
         }
@@ -154,62 +172,54 @@ class MainActivity : AppCompatActivity() {
         endMs: Long? = null,
         actionName: String
     ) {
-        val uri = currentVideoUri
-        if (uri == null) {
+        val uri = currentVideoUri ?: run {
             tvStatus.text = "Tap + to load video"
             return
         }
-
         tvStatus.text = "Applying $actionName..."
 
         val outputFile = File(cacheDir, "aura_edit_${System.currentTimeMillis()}.mp4")
         if (outputFile.exists()) outputFile.delete()
 
-        val mediaItemBuilder = MediaItem.Builder().setUri(uri)
+        val itemBuilder = MediaItem.Builder().setUri(uri)
         if (startMs != null && endMs != null) {
-            val clippingConfig = MediaItem.ClippingConfiguration.Builder()
-                .setStartPositionMs(startMs)
-                .setEndPositionMs(endMs)
-                .build()
-            mediaItemBuilder.setClippingConfiguration(clippingConfig)
+            itemBuilder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs)
+                    .setEndPositionMs(endMs)
+                    .build()
+            )
         }
 
-        val editedMediaItem = EditedMediaItem.Builder(mediaItemBuilder.build())
+        val editedItem = EditedMediaItem.Builder(itemBuilder.build())
             .setRemoveAudio(removeAudio)
             .setEffects(Effects(emptyList(), effects))
             .build()
 
-        val transformer = Transformer.Builder(this)
+        Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     val newUri = Uri.fromFile(outputFile)
                     currentVideoUri = newUri
                     currentVideoFile = outputFile
-                    setupDurationAndSlider(newUri)
+                    setupDuration(newUri)
                     tvStatus.text = "$actionName applied"
                     playVideo(newUri)
                 }
 
-                override fun onError(
-                    composition: Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException
-                ) {
+                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                     tvStatus.text = "Error: ${exportException.message}"
                 }
             })
             .build()
-
-        transformer.start(editedMediaItem, outputFile.absolutePath)
+            .start(editedItem, outputFile.absolutePath)
     }
 
     private fun saveVideoToGallery() {
-        val uri = currentVideoUri
-        if (uri == null) {
+        val uri = currentVideoUri ?: run {
             Toast.makeText(this, "No video to save", Toast.LENGTH_SHORT).show()
             return
         }
-
         try {
             val fileName = "AuraEdit_${System.currentTimeMillis()}.mp4"
             val values = ContentValues().apply {
@@ -220,30 +230,22 @@ class MainActivity : AppCompatActivity() {
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
             }
-
             val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             } else {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
-
             val itemUri = contentResolver.insert(collection, values)
             if (itemUri != null) {
-                contentResolver.openOutputStream(itemUri)?.use { outStream ->
-                    val inputStream = if (currentVideoFile != null) {
-                        FileInputStream(currentVideoFile!!)
-                    } else {
-                        contentResolver.openInputStream(uri)
-                    }
-                    inputStream?.use { it.copyTo(outStream) }
+                contentResolver.openOutputStream(itemUri)?.use { out ->
+                    val input = if (currentVideoFile != null) FileInputStream(currentVideoFile!!) else contentResolver.openInputStream(uri)
+                    input?.use { it.copyTo(out) }
                 }
-
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     values.clear()
                     values.put(MediaStore.Video.Media.IS_PENDING, 0)
                     contentResolver.update(itemUri, values, null, null)
                 }
-
                 tvStatus.text = "Saved to Gallery (Movies/AuraEdit)"
                 Toast.makeText(this, "Saved to Gallery!", Toast.LENGTH_SHORT).show()
             }
@@ -260,9 +262,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun formatTime(ms: Long): String {
         val totalSeconds = ms / 1000
-        val minutes = totalSeconds / 60
-        val seconds = totalSeconds % 60
-        return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        return String.format(Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
     }
 
     override fun onDestroy() {
