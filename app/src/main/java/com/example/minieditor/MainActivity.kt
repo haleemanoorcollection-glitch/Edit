@@ -2,20 +2,23 @@ package com.example.minieditor
 
 import android.app.AlertDialog
 import android.content.ContentValues
-import android.content.Intent
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.MediaStore
 import android.view.Gravity
-import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -23,18 +26,19 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.view.setPadding
+import androidx.media3.common.C
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
+import androidx.media3.effect.TextureOverlaySettings
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -46,6 +50,9 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 @UnstableApi
 class MainActivity : AppCompatActivity() {
@@ -82,11 +89,15 @@ class MainActivity : AppCompatActivity() {
     private var trimStartMs = 0L
     private var trimEndMs = 0L
     private var videoDurationMs = 0L
+    private var isScrubbing = false
+    private var isApplyingTrimHandle = false
 
     // ---- Thumbnails ----
     private val thumbnailViews = mutableListOf<ImageView>()
     private val thumbnailBitmaps = mutableListOf<Bitmap>()
     private val thumbnailExecutor = Executors.newSingleThreadExecutor()
+    private val FRAME_WIDTH_PX = 120
+    private val FRAME_HEIGHT_PX = 80
 
     // ---- Transformer ----
     private var activeTransformer: Transformer? = null
@@ -116,7 +127,9 @@ class MainActivity : AppCompatActivity() {
             setupPlayer()
             setupIcons()
             setupListeners()
+            setupTrimHandleTouch()
             buildToolbarModeA()
+            startFilmstripSyncLoop()
         } catch (t: Throwable) {
             showStartupError(t)
         }
@@ -124,8 +137,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        activeTransformer?.cancel()
-        player?.release()
+        try {
+            activeTransformer?.cancel()
+        } catch (_: Throwable) {}
+        try {
+            player?.release()
+        } catch (_: Throwable) {}
         player = null
         thumbnailExecutor.shutdownNow()
     }
@@ -161,12 +178,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupIcons() {
-        findViewById<ImageButton>(R.id.btnAddVideo).setImageDrawable(
-            AppIcons.add(this)
-        )
-        findViewById<ImageButton>(R.id.btnSave).setImageDrawable(
-            AppIcons.save(this)
-        )
+        findViewById<ImageButton>(R.id.btnAddVideo).setImageDrawable(AppIcons.add(this))
+        findViewById<ImageButton>(R.id.btnSave).setImageDrawable(AppIcons.save(this))
         btnPlayPause.setImageDrawable(AppIcons.play(this))
         btnUndo.setImageDrawable(AppIcons.undo(this))
         btnRedo.setImageDrawable(AppIcons.redo(this))
@@ -189,8 +202,11 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPlaybackStateChanged(state: Int) {
                     if (state == Player.STATE_READY) {
-                        videoDurationMs = exo.duration.coerceAtLeast(0L)
-                        trimEndMs = videoDurationMs
+                        val dur = exo.duration
+                        if (dur != C.TIME_UNSET && dur > 0) {
+                            videoDurationMs = dur
+                            if (trimEndMs <= 0L) trimEndMs = dur
+                        }
                         updateTimeIndicator()
                     }
                 }
@@ -219,6 +235,8 @@ class MainActivity : AppCompatActivity() {
             if (historyIndex > 0) {
                 historyIndex--
                 loadVideoFile(historyStack[historyIndex], addToHistory = false)
+            } else {
+                showStatus("Nothing to undo", brief = true)
             }
         }
 
@@ -226,17 +244,101 @@ class MainActivity : AppCompatActivity() {
             if (historyIndex < historyStack.size - 1) {
                 historyIndex++
                 loadVideoFile(historyStack[historyIndex], addToHistory = false)
+            } else {
+                showStatus("Nothing to redo", brief = true)
             }
         }
 
         filmstripScroll.setOnScrollChangeListener { _, scrollX, _, _, _ ->
+            if (isScrubbing) return@setOnScrollChangeListener
             if (currentVideoFile == null || videoDurationMs <= 0) return@setOnScrollChangeListener
             val maxScroll = filmstripContainer.width - filmstripScroll.width
             if (maxScroll <= 0) return@setOnScrollChangeListener
             val fraction = scrollX.toFloat() / maxScroll.toFloat()
             val seekMs = (fraction * videoDurationMs).toLong()
+            isScrubbing = true
             player?.seekTo(seekMs)
             updateTimeIndicator(seekMs)
+            isScrubbing = false
+        }
+    }
+
+    private fun startFilmstripSyncLoop() {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val runnable = object : Runnable {
+            override fun run() {
+                val exo = player
+                if (exo != null && exo.isPlaying && !isScrubbing && currentVideoFile != null && videoDurationMs > 0) {
+                    val pos = exo.currentPosition
+                    updateTimeIndicator(pos)
+                    val maxScroll = filmstripContainer.width - filmstripScroll.width
+                    if (maxScroll > 0) {
+                        val target = ((pos.toFloat() / videoDurationMs.toFloat()) * maxScroll).toInt()
+                        if (abs(filmstripScroll.scrollX - target) > 2) {
+                            isScrubbing = true
+                            filmstripScroll.scrollTo(target, 0)
+                            isScrubbing = false
+                        }
+                    }
+                }
+                handler.postDelayed(this, 80)
+            }
+        }
+        handler.post(runnable)
+    }
+
+    // ========================================================================
+    // TRIM HANDLE TOUCH (Mode B)
+    // ========================================================================
+
+    private fun setupTrimHandleTouch() {
+        attachHandleDrag(trimHandleLeft, isLeft = true)
+        attachHandleDrag(trimHandleRight, isLeft = false)
+    }
+
+    private fun attachHandleDrag(handle: View, isLeft: Boolean) {
+        var startRawX = 0f
+        var startMargin = 0
+
+        handle.setOnTouchListener { _, event ->
+            val lp = handle.layoutParams as? ViewGroup.MarginLayoutParams ?: return@setOnTouchListener false
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawX = event.rawX
+                    startMargin = if (isLeft) lp.marginStart else lp.marginEnd
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val delta = (event.rawX - startRawX).toInt()
+                    if (isLeft) {
+                        val newMargin = (startMargin + delta).coerceAtLeast(0)
+                        lp.marginStart = newMargin
+                        trimStartMs = (newMargin.toLong() * videoDurationMs / 1000L).coerceIn(0L, max(0L, trimEndMs - 200L))
+                    } else {
+                        val newMargin = (startMargin - delta).coerceAtLeast(0)
+                        lp.marginEnd = newMargin
+                        trimEndMs = videoDurationMs - (newMargin.toLong() * videoDurationMs / 1000L)
+                        trimEndMs = trimEndMs.coerceIn(min(videoDurationMs, trimStartMs + 200L), videoDurationMs)
+                    }
+                    handle.layoutParams = lp
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isApplyingTrimHandle = true
+                    val file = currentVideoFile
+                    if (file != null && videoDurationMs > 0 && (trimStartMs > 0L || trimEndMs < videoDurationMs)) {
+                        runTransformer(
+                            inputFile = file,
+                            label = "Applying Trim...",
+                            trimStartMs = trimStartMs,
+                            trimEndMs = trimEndMs
+                        )
+                    }
+                    isApplyingTrimHandle = false
+                    true
+                }
+                else -> false
+            }
         }
     }
 
@@ -266,6 +368,8 @@ class MainActivity : AppCompatActivity() {
         currentFilter = "None"
         currentAspectRatio = "Original"
         trimStartMs = 0L
+        trimEndMs = 0L
+        videoDurationMs = 0L
 
         if (addToHistory) {
             while (historyStack.size > historyIndex + 1) {
@@ -286,6 +390,7 @@ class MainActivity : AppCompatActivity() {
 
         extractThumbnails(file)
         buildToolbarModeA()
+        updateTimeIndicator(0L)
     }
 
     // ========================================================================
@@ -300,7 +405,9 @@ class MainActivity : AppCompatActivity() {
                 val durationMs = retriever.extractMetadata(
                     MediaMetadataRetriever.METADATA_KEY_DURATION
                 )?.toLongOrNull() ?: 0L
-                videoDurationMs = durationMs
+                if (durationMs > 0) videoDurationMs = durationMs
+                if (trimEndMs <= 0L) trimEndMs = durationMs
+
                 val count = 14
                 val bitmaps = mutableListOf<Bitmap>()
                 for (i in 0 until count) {
@@ -310,7 +417,7 @@ class MainActivity : AppCompatActivity() {
                         MediaMetadataRetriever.OPTION_CLOSEST_SYNC
                     )
                     if (bmp != null) {
-                        bitmaps.add(Bitmap.createScaledBitmap(bmp, 120, 80, false))
+                        bitmaps.add(Bitmap.createScaledBitmap(bmp, FRAME_WIDTH_PX, FRAME_HEIGHT_PX, false))
                     }
                 }
                 runOnUiThread {
@@ -320,9 +427,9 @@ class MainActivity : AppCompatActivity() {
                     updateTimeIndicator()
                 }
             } catch (_: Throwable) {
-                // ignore thumbnail failures
+                // ignore
             } finally {
-                retriever.release()
+                try { retriever.release() } catch (_: Throwable) {}
             }
         }
     }
@@ -334,7 +441,7 @@ class MainActivity : AppCompatActivity() {
             val iv = ImageView(this).apply {
                 setImageBitmap(bmp)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = LinearLayout.LayoutParams(120, 80).apply {
+                layoutParams = LinearLayout.LayoutParams(FRAME_WIDTH_PX, FRAME_HEIGHT_PX).apply {
                     marginEnd = 2
                 }
             }
@@ -342,11 +449,7 @@ class MainActivity : AppCompatActivity() {
             thumbnailViews.add(iv)
         }
         filmstripScroll.post {
-            val totalWidth = filmstripContainer.width
-            val scrollWidth = filmstripScroll.width
-            if (totalWidth > scrollWidth) {
-                filmstripScroll.scrollTo(0, 0)
-            }
+            filmstripScroll.scrollTo(0, 0)
         }
     }
 
@@ -392,7 +495,11 @@ class MainActivity : AppCompatActivity() {
         addToolButton("Flip", AppIcons.flip(this)) { performFlip() }
     }
 
-    private fun addToolButton(label: String, icon: android.graphics.drawable.Drawable, onClick: () -> Unit) {
+    private fun addToolButton(
+        label: String,
+        icon: android.graphics.drawable.Drawable,
+        onClick: () -> Unit
+    ) {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -454,13 +561,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ========================================================================
-    // FEATURE: TRIM (handled by handle drag — placeholder hooks)
-    // ========================================================================
-
-    // Trim handles are dragged in a real implementation; here we expose
-    // the trim range for the transformer pipeline.
-
-    // ========================================================================
     // FEATURE: SPLIT
     // ========================================================================
 
@@ -468,7 +568,7 @@ class MainActivity : AppCompatActivity() {
         val file = currentVideoFile ?: return
         val pos = player?.currentPosition ?: return
         if (pos <= 0 || pos >= videoDurationMs) {
-            showStatus("Move playhead to a valid position")
+            showStatus("Move playhead to a valid position", brief = true)
             return
         }
         showChoiceDialog("Split at ${formatMs(pos)}", listOf("Keep Left", "Keep Right")) { choice ->
@@ -567,9 +667,8 @@ class MainActivity : AppCompatActivity() {
     private fun performFilter() {
         val file = currentVideoFile ?: return
         if (currentFilter == "None") {
-            // Reload original file (no-op transformation)
             loadVideoFile(file, addToHistory = false)
-            showStatus("Filter: None")
+            showStatus("Filter: None", brief = true)
             return
         }
         runTransformer(
@@ -594,7 +693,7 @@ class MainActivity : AppCompatActivity() {
     private fun performRatio() {
         val file = currentVideoFile ?: return
         if (currentAspectRatio == "Original") {
-            showStatus("Ratio: Original")
+            showStatus("Ratio: Original", brief = true)
             return
         }
         val ratio = when (currentAspectRatio) {
@@ -615,7 +714,7 @@ class MainActivity : AppCompatActivity() {
     // ========================================================================
 
     private fun showTextDialog() {
-        val input = android.widget.EditText(this).apply {
+        val input = EditText(this).apply {
             hint = "Enter text"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
@@ -650,10 +749,13 @@ class MainActivity : AppCompatActivity() {
             contentResolver.openInputStream(uri)?.use { input ->
                 audioFile.outputStream().use { output -> input.copyTo(output) }
             }
-            val videoFile = currentVideoFile ?: return
+            val videoFile = currentVideoFile ?: run {
+                showStatus("Load a video first", brief = true)
+                return
+            }
             runAudioMixTransformer(videoFile, audioFile)
         } catch (t: Throwable) {
-            showStatus("Failed to load audio: ${t.message}")
+            showStatus("Failed to load audio: ${t.message}", brief = false)
         }
     }
 
@@ -677,7 +779,6 @@ class MainActivity : AppCompatActivity() {
         showStatus(label)
         val outputFile = File(cacheDir, "aura_out_${System.currentTimeMillis()}.mp4")
 
-        // Build MediaItem with optional clipping
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(Uri.fromFile(inputFile))
         if (trimStartMs != null || trimEndMs != null) {
@@ -688,37 +789,18 @@ class MainActivity : AppCompatActivity() {
         }
         val mediaItem = mediaItemBuilder.build()
 
-        // Build video effects list
-        val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+        val videoEffects = mutableListOf<Effect>()
 
-        if (speed != null && speed != 1.0f) {
-            videoEffects.add(
-                ScaleAndRotateTransformation.Builder()
-                    .setScale(1f, 1f)
-                    .build()
-            )
-            // SpeedChangeEffect is deprecated; using experimental speed approach
-            // via EditedMediaItem.setSpeed is preferred but requires API-specific handling.
-            // For simplicity, we apply a matrix effect placeholder; actual speed
-            // would use SpeedChangeEffect or setSpeed depending on Media3 version.
+        // Rotation & Flip via ScaleAndRotateTransformation
+        val rotate = rotationDegrees ?: 0f
+        if (rotate != 0f || flipHorizontal) {
+            val builder = ScaleAndRotateTransformation.Builder()
+            if (rotate != 0f) builder.setRotationDegrees(rotate)
+            builder.setScale(if (flipHorizontal) -1f else 1f, 1f)
+            videoEffects.add(builder.build())
         }
 
-        if (rotationDegrees != null && rotationDegrees != 0f) {
-            videoEffects.add(
-                ScaleAndRotateTransformation.Builder()
-                    .setRotationDegrees(rotationDegrees)
-                    .build()
-            )
-        }
-
-        if (flipHorizontal) {
-            videoEffects.add(
-                ScaleAndRotateTransformation.Builder()
-                    .setScale(-1f, 1f)
-                    .build()
-            )
-        }
-
+        // Speed (if != 1.0f) -> apply via EditedMediaItem speed
         if (aspectRatio != null && aspectRatio > 0f) {
             videoEffects.add(
                 Presentation.createForAspectRatio(
@@ -729,27 +811,27 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (overlayText != null) {
-            val overlay = createTextOverlay(overlayText)
-            videoEffects.add(OverlayEffect(listOf(overlay)))
+            videoEffects.add(OverlayEffect(listOf(createTextOverlay(overlayText))))
         }
 
-        // Filter effects (simplified; actual color filters would use
-        // custom GlEffect implementations. Here we apply a placeholder
-        // transformation for B&W/Sepia/Invert via RgbAdjustment if available.)
-        if (filter != null && filter != "None") {
-            // Placeholder: real filter implementation would add RgbAdjustment
-            // or custom GlEffect. For compilation safety, we note it here.
+        // Color filters via RgbMatrix
+        when (filter) {
+            "B&W" -> videoEffects.add(createRgbMatrixFilter(ColorMatrix().apply { setSaturation(0f) }))
+            "Sepia" -> videoEffects.add(createRgbMatrixFilter(buildSepiaMatrix()))
+            "Invert" -> videoEffects.add(createRgbMatrixFilter(buildInvertMatrix()))
         }
 
-        val editedMediaItem = EditedMediaItem.Builder(mediaItem)
+        val effects = Effects(emptyList(), videoEffects)
+
+        val editedMediaItemBuilder = EditedMediaItem.Builder(mediaItem)
             .setRemoveAudio(removeAudio)
-            .setEffects(
-                Effects(
-                    /* audioProcessors= */ emptyList(),
-                    /* videoEffects= */ videoEffects
-                )
-            )
-            .build()
+            .setEffects(effects)
+
+        if (speed != null && speed > 0f && abs(speed - 1.0f) > 0.001f) {
+            editedMediaItemBuilder.setSpeed(speed)
+        }
+
+        val editedMediaItem = editedMediaItemBuilder.build()
 
         val transformer = Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
@@ -795,9 +877,9 @@ class MainActivity : AppCompatActivity() {
             MediaItem.fromUri(Uri.fromFile(audioFile))
         ).build()
 
-        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoItem))
-        val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
-        val composition = Composition.Builder(videoSequence, audioSequence).build()
+        val videoSequence = EditedMediaItemSequence.Builder(listOf(videoItem)).build()
+        val audioSequence = EditedMediaItemSequence.Builder(listOf(audioItem)).build()
+        val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
 
         val transformer = Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
@@ -832,28 +914,73 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ========================================================================
+    // COLOR MATRIX HELPERS
+    // ========================================================================
+
+    private fun buildSepiaMatrix(): ColorMatrix {
+        return ColorMatrix(
+            floatArrayOf(
+                0.393f, 0.769f, 0.189f, 0f, 0f,
+                0.349f, 0.686f, 0.168f, 0f, 0f,
+                0.272f, 0.534f, 0.131f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    }
+
+    private fun buildInvertMatrix(): ColorMatrix {
+        return ColorMatrix(
+            floatArrayOf(
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    }
+
+    private fun createRgbMatrixFilter(matrix: ColorMatrix): RgbMatrix {
+        val values = FloatArray(16)
+        matrix.getArray().copyInto(values)
+        return object : RgbMatrix {
+            override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray = values
+        }
+    }
+
+    // ========================================================================
     // TEXT OVERLAY HELPER
     // ========================================================================
 
     private fun createTextOverlay(text: String): TextureOverlay {
-        return object : BitmapOverlay() {
-            override fun getBitmap(presentationTimeUs: Long): Bitmap {
-                val bmp = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(bmp)
-                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    textSize = 48f
-                    textAlign = android.graphics.Paint.Align.CENTER
-                }
-                canvas.drawText(text, 200f, 60f, paint)
-                return bmp
-            }
+        val bitmap: Bitmap = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 48f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(text, 200f, 60f, paint)
 
-            override fun getOverlaySettings(presentationTimeUs: Long): StaticOverlaySettings {
-                return StaticOverlaySettings.Builder()
-                    .setBackgroundFrameAnchor(0.5f, 0.5f)
-                    .build()
-            }
+        val settings: TextureOverlaySettings = StaticOverlaySettings.Builder()
+            .setBackgroundFrameAnchor(0f, 0f)
+            .build()
+
+        return object : TextureOverlay {
+            override fun getTextureId(): Int = -1
+            override fun getTextureSize(width: Int, height: Int): IntArray =
+                intArrayOf(bitmap.width, bitmap.height)
+            override fun getOverlaySettings(presentationTimeUs: Long): TextureOverlaySettings = settings
+            override fun drawFrame(
+                presentationTimeUs: Long,
+                texId: Int,
+                x: Int,
+                y: Int,
+                width: Int,
+                height: Int,
+                presentationWidth: Int,
+                presentationHeight: Int
+            ): Boolean = true
+            override fun release() {}
         }
     }
 
@@ -863,7 +990,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveToGallery() {
         val file = currentVideoFile ?: run {
-            showStatus("No video to save")
+            showStatus("No video to save", brief = true)
             return
         }
         try {
@@ -887,10 +1014,10 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.update(uri, values, null, null)
                 showStatus("Saved to Movies/AuraEdit", brief = true)
             } else {
-                showStatus("Save failed: null uri")
+                showStatus("Save failed", brief = true)
             }
         } catch (t: Throwable) {
-            showStatus("Save failed: ${t.message}")
+            showStatus("Save failed: ${t.message}", brief = false)
         }
     }
 
@@ -903,9 +1030,7 @@ class MainActivity : AppCompatActivity() {
         statusPill.visibility = View.VISIBLE
         if (brief) {
             statusPill.postDelayed({
-                if (statusPill.text == message) {
-                    statusPill.visibility = View.GONE
-                }
+                if (statusPill.text == message) statusPill.visibility = View.GONE
             }, 1500)
         }
     }
