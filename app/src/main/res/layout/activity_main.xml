@@ -4,59 +4,52 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#0B0B0F"
+    android:background="#09090E"
     android:fitsSystemWindows="true">
 
-    <RelativeLayout
+    <!-- ===== TOP HEADER BAR (56dp) ===== -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
-        android:paddingHorizontal="16dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="8dp"
         android:background="#121218">
 
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_centerVertical="true"
-            android:layout_alignParentStart="true"
+            android:layout_weight="1"
             android:text="Aura Edit"
             android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:fontFamily="sans-serif-medium" />
 
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentEnd="true"
-            android:layout_centerVertical="true"
-            android:orientation="horizontal">
+        <ImageButton
+            android:id="@+id/btnAddVideo"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Add Video"
+            android:scaleType="centerInside"
+            android:padding="10dp" />
 
-            <ImageButton
-                android:id="@+id/btnAddVideo"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_input_add"
-                app:tint="#FFFFFF"
-                android:contentDescription="Add Video"
-                android:layout_marginEnd="8dp" />
+        <ImageButton
+            android:id="@+id/btnSave"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Save"
+            android:scaleType="centerInside"
+            android:padding="10dp" />
+    </LinearLayout>
 
-            <ImageButton
-                android:id="@+id/btnSaveGallery"
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_save"
-                app:tint="#FF6D00"
-                android:contentDescription="Save Video" />
-        </LinearLayout>
-    </RelativeLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#1E1E26" />
-
+    <!-- ===== VIDEO PREVIEW CONTAINER (weight 1) ===== -->
     <FrameLayout
+        android:id="@+id/previewContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -66,193 +59,175 @@
             android:id="@+id/playerView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            app:show_buffering="when_playing"
-            app:use_controller="true" />
+            app:use_controller="false"
+            app:resize_mode="fit" />
 
+        <!-- Purple selection border overlay (visible in Mode B) -->
+        <View
+            android:id="@+id/selectionBorder"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_margin="2dp"
+            android:background="@android:color/transparent"
+            android:visibility="gone" />
+
+        <!-- Status notification pill (bottom-left) -->
         <TextView
-            android:id="@+id/tvStatus"
+            android:id="@+id/statusPill"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|center_horizontal"
-            android:layout_marginTop="12dp"
-            android:background="#CC181820"
-            android:paddingHorizontal="14dp"
-            android:paddingVertical="6dp"
-            android:text="Tap + to load video"
-            android:textColor="#E0E0E0"
-            android:textSize="12sp" />
+            android:layout_gravity="bottom|start"
+            android:layout_margin="12dp"
+            android:background="#8B5CF6"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium"
+            android:visibility="gone" />
     </FrameLayout>
 
+    <!-- ===== MIDDLE PLAYBACK & HISTORY CONTROL BAR (44dp) ===== -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
+        android:layout_height="44dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:background="#121218"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="8dp">
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
 
-        <RelativeLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="4dp">
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
-            <TextView
-                android:id="@+id/tvStartTime"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_alignParentStart="true"
-                android:text="Start: 00:00"
-                android:textColor="#A0A0B0"
-                android:textSize="11sp" />
+        <ImageButton
+            android:id="@+id/btnPlayPause"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Play/Pause"
+            android:scaleType="centerInside"
+            android:padding="8dp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_centerHorizontal="true"
-                android:text="TIMELINE TRIM"
-                android:textColor="#6E6E80"
-                android:textSize="10sp" />
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
-            <TextView
-                android:id="@+id/tvEndTime"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_alignParentEnd="true"
-                android:text="End: 00:00"
-                android:textColor="#A0A0B0"
-                android:textSize="11sp" />
-        </RelativeLayout>
+        <ImageButton
+            android:id="@+id/btnUndo"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Undo"
+            android:scaleType="centerInside"
+            android:padding="8dp" />
 
-        <SeekBar
-            android:id="@+id/seekStart"
-            android:layout_width="match_parent"
-            android:layout_height="26dp"
-            android:max="100"
-            android:progress="0"
-            android:progressTint="#FF6D00"
-            android:thumbTint="#FF6D00" />
-
-        <SeekBar
-            android:id="@+id/seekEnd"
-            android:layout_width="match_parent"
-            android:layout_height="26dp"
-            android:max="100"
-            android:progress="100"
-            android:progressTint="#FF6D00"
-            android:thumbTint="#FF6D00" />
+        <ImageButton
+            android:id="@+id/btnRedo"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Redo"
+            android:scaleType="centerInside"
+            android:padding="8dp" />
     </LinearLayout>
 
-    <View
+    <!-- ===== FILMSTRIP TIMELINE AREA (110dp) ===== -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#1E1E26" />
+        android:layout_height="110dp"
+        android:orientation="vertical"
+        android:background="#0E0E14">
 
+        <!-- Time indicator -->
+        <TextView
+            android:id="@+id/tvTimeIndicator"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:text="00:00 / 00:00"
+            android:textColor="#9CA3AF"
+            android:textSize="11sp"
+            android:fontFamily="monospace" />
+
+        <!-- Filmstrip scroll container -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="2dp">
+
+            <HorizontalScrollView
+                android:id="@+id/filmstripScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbars="none"
+                android:overScrollMode="never">
+
+                <LinearLayout
+                    android:id="@+id/filmstripContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp" />
+            </HorizontalScrollView>
+
+            <!-- Fixed center playhead line -->
+            <View
+                android:id="@+id/playheadLine"
+                android:layout_width="2dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="center_horizontal"
+                android:background="#FFFFFF" />
+
+            <!-- Left trim handle (Mode B only) -->
+            <View
+                android:id="@+id/trimHandleLeft"
+                android:layout_width="8dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="start|center_vertical"
+                android:layout_marginStart="8dp"
+                android:background="#FFFFFF"
+                android:visibility="gone" />
+
+            <!-- Right trim handle (Mode B only) -->
+            <View
+                android:id="@+id/trimHandleRight"
+                android:layout_width="8dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="8dp"
+                android:background="#FFFFFF"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- ===== DYNAMIC BOTTOM TOOLBAR (76dp) ===== -->
     <HorizontalScrollView
+        android:id="@+id/toolbarScroll"
         android:layout_width="match_parent"
-        android:layout_height="74dp"
-        android:background="#0E0E14"
+        android:layout_height="76dp"
+        android:background="#121218"
         android:scrollbars="none"
-        android:paddingHorizontal="12dp">
+        android:overScrollMode="never">
 
         <LinearLayout
+            android:id="@+id/toolbarContainer"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:orientation="horizontal"
-            android:gravity="center_vertical">
-
-            <LinearLayout
-                android:id="@+id/toolTrim"
-                android:layout_width="76dp"
-                android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:gravity="center"
-                android:background="?attr/selectableItemBackground">
-
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@android:drawable/ic_menu_crop"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Trim"
-                    android:textColor="#D0D0DC"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/toolMute"
-                android:layout_width="76dp"
-                android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:gravity="center"
-                android:background="?attr/selectableItemBackground">
-
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@android:drawable/ic_lock_silent_mode"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Mute"
-                    android:textColor="#D0D0DC"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/toolRotate"
-                android:layout_width="76dp"
-                android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:gravity="center"
-                android:background="?attr/selectableItemBackground">
-
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@android:drawable/ic_menu_rotate"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Rotate"
-                    android:textColor="#D0D0DC"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/toolBW"
-                android:layout_width="76dp"
-                android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:gravity="center"
-                android:background="?attr/selectableItemBackground">
-
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@android:drawable/ic_menu_gallery"
-                    app:tint="#FFFFFF" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="B&amp;W"
-                    android:textColor="#D0D0DC"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-        </LinearLayout>
+            android:gravity="center_vertical"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp" />
     </HorizontalScrollView>
 
 </LinearLayout>
