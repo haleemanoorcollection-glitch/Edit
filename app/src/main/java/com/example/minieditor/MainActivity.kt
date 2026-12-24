@@ -807,21 +807,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ========================================================================
+    // AUDIO MIX TRANSFORMER (FIXED FOR MEDIA3 1.5.1)
+    // ========================================================================
+
     private fun runAudioMixTransformer(videoFile: File, audioFile: File) {
         showStatus("Mixing Audio...")
         val outputFile = File(cacheDir, "aura_out_${System.currentTimeMillis()}.mp4")
 
+        // Video sequence: remove original audio so background audio can replace it
         val videoItem = EditedMediaItem.Builder(
             MediaItem.fromUri(Uri.fromFile(videoFile))
-        ).build()
+        )
+            .setRemoveAudio(true)
+            .build()
+        val videoSequence = EditedMediaItemSequence(listOf(videoItem))
 
+        // Audio sequence: remove video track, audio only
         val audioItem = EditedMediaItem.Builder(
             MediaItem.fromUri(Uri.fromFile(audioFile))
-        ).build()
+        )
+            .setRemoveVideo(true)
+            .build()
+        val audioSequence = EditedMediaItemSequence(listOf(audioItem))
 
-        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoItem))
-        val audioSequence = EditedMediaItemSequence.withAudioFrom(listOf(audioItem))
-        val composition = Composition.Builder(videoSequence, audioSequence).build()
+        // Composition combines both sequences; audio overlaps video in time
+        val composition = Composition.Builder(listOf(videoSequence, audioSequence)).build()
 
         val transformer = Transformer.Builder(this)
             .addListener(object : Transformer.Listener {
