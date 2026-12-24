@@ -28,9 +28,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
-import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -873,9 +873,9 @@ class MainActivity : AppCompatActivity() {
                 return bmp
             }
 
-            override fun getOverlaySettings(presentationTimeUs: Long): StaticOverlaySettings {
-                return StaticOverlaySettings.Builder()
-                    .setBackgroundFrameAnchor(0.5f, 0.5f)
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                return OverlaySettings.Builder()
+                    .setAlphaScale(1f)
                     .build()
             }
         }
